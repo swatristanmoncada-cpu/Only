@@ -1,0 +1,100 @@
+local TeleportService = game:GetService("TeleportService")
+local Players = game:GetService("Players")
+local HttpService = game:GetService("HttpService")
+
+local player = Players.LocalPlayer
+local placeId = game.PlaceId
+
+-- UI
+local menu = script.Parent:WaitForChild("Menu")
+local hopButton = script.Parent:WaitForChild("HopButton")
+local toggleButton = script.Parent:WaitForChild("ToggleButton")
+
+-- State
+local visitedServers = {}
+local canHop = true
+local menuVisible = true
+
+-- CONFIG
+local COOLDOWN = 5
+local MAX_RETRIES = 5
+
+-- Toggle Menu ON/OFF
+toggleButton.MouseButton1Click:Connect(function()
+	menuVisible = not menuVisible
+	menu.Visible = menuVisible
+end)
+
+-- Get server list (public servers)
+local function getServers(cursor)
+	local url = "https://games.roblox.com/v1/games/"..placeId.."/servers/Public?sortOrder=Asc&limit=100"
+	if cursor then
+		url = url .. "&cursor=" .. cursor
+	end
+	
+	local success, response = pcall(function()
+		return HttpService:JSONDecode(game:HttpGet(url))
+	end)
+	
+	if success and response then
+		return response
+	end
+	
+	return nil
+end
+
+-- Find a new server (avoid same ones)
+local function findNewServer()
+	local cursor = nil
+	
+	for i = 1, MAX_RETRIES do
+		local data = getServers(cursor)
+		if not data then break end
+		
+		for _, server in pairs(data.data) do
+			if server.playing < server.maxPlayers then
+				if not visitedServers[server.id] then
+					visitedServers[server.id] = true
+					return server.id
+				end
+			end
+		end
+		
+		cursor = data.nextPageCursor
+		if not cursor then break end
+	end
+	
+	return nil
+end
+
+-- Hop function
+local function hopServer()
+	if not canHop then return end
+	canHop = false
+	
+	-- (Optional) Show loading UI here
+	print("Finding new server...")
+	
+	local serverId = findNewServer()
+	
+	if serverId then
+		TeleportService:TeleportToPlaceInstance(placeId, serverId, player)
+	else
+		warn("No new server found, retrying current place...")
+		TeleportService:Teleport(placeId, player)
+	end
+	
+	-- Cooldown to prevent spam lag
+	task.wait(COOLDOWN)
+	canHop = true
+end
+
+-- Button click
+hopButton.MouseButton1Click:Connect(hopServer)
+
+-- Handle teleport fail (retry)
+TeleportService.TeleportInitFailed:Connect(function(player, result, msg)
+	warn("Teleport failed:", result, msg)
+	task.wait(2)
+	canHop = true
+end)
